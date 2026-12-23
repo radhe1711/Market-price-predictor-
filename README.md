@@ -36,7 +36,11 @@ In the indicator's settings, change **Start this many bars ago** to test other d
 
 If there is no blue box, click the red **!** next to the indicator's name to read the error. The script needs at least 550 bars of history before the start bar.
 
-It draws 200 paths, not 500, and uses fixed volatility settings because Pine cannot fit them per symbol. In a Python copy of the same steps, over 3,621 past 20-day forecasts on the 12 markets listed below, the price stayed in the blue zone 53% of the time (forecast said 53%), and 89% of final prices were inside the 90% range. The path itself missed by 6.5% on average, slightly worse than 6.2% for guessing "no change". Only daily bars were checked.
+It draws 200 paths, not 500, and uses fixed volatility settings because Pine cannot fit them per symbol. In a Python copy of the same steps, over 3,621 past 20-day forecasts on the 12 markets listed below, the price stayed in the blue zone 53% of the time (forecast said 53%), and 89% of final prices were inside the 90% range. The path itself missed by 6.5% on average, slightly worse than 6.2% for guessing "no change".
+
+Intraday charts, checked the same way on 12 US and Indian symbols: on 1-hour bars the forecast said 66% and 65% happened (2,410 forecasts), and on 15-minute bars it said 79% and 81% happened (486 forecasts). The percentages are higher because overnight gaps make the blue zone much wider, so it tells you less than on a daily chart.
+
+The forecast is drawn once, when the indicator loads. Reload the chart to update it.
 
 ## What it can and cannot tell you
 

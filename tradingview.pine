@@ -1,6 +1,6 @@
 //@version=6
 // TradingView version of predictor.py. Theory and limits: README.md
-indicator("Most probable path (Monte Carlo)", overlay = true, max_polylines_count = 100)
+indicator("Most probable path (Monte Carlo)", overlay = true, max_lines_count = 500, max_polylines_count = 100)
 
 int days = input.int(20, "Bars ahead", minval = 1, maxval = 50)
 int ago = input.int(20, "Start this many bars ago", minval = 0, maxval = 4000, tooltip = "20 or more compares a past forecast with what really happened. 0 forecasts the future: drag the chart left to see it.")
@@ -58,16 +58,12 @@ var table summary = table.new(position.top_right, 1, 1)
 
 price(float x) => str.tostring(startPrice * math.exp(x), format.mintick)
 
-drawPath(array<float> path, color c, int lineWidth, string style) =>
-    array<chart.point> points = array.new<chart.point>()
-    for [d, x] in path
-        points.push(chart.point.from_index(bar_index - ago + d, startPrice * math.exp(x)))
-    polyline.new(points, line_color = c, line_width = lineWidth, line_style = style)
+// One bar of a path, from the value at the previous bar to the value at bar d.
+segment(int d, float x1, float x2, color c, int lineWidth, string style) =>
+    line.new(bar_index - ago + d - 1, startPrice * math.exp(x1), bar_index - ago + d, startPrice * math.exp(x2), color = c, width = lineWidth, style = style)
 
-// Runs on the last closed bar when the script loads, then again each time a new bar closes (live or in Bar Replay).
-if barstate.islastconfirmedhistory or (barstate.islast and barstate.isconfirmed)
-    for old in polyline.all
-        old.delete()
+// Runs once, on the bar before the last one: live ticks erase anything drawn on the last bar.
+if bar_index == last_bar_index - 1
     int known = shocks.size() - ago // leaves out everything after the start bar
     if known < 500
         runtime.error("Needs at least 550 bars of history before the start bar. Use a longer history or a smaller 'Start this many bars ago'.")
@@ -89,17 +85,6 @@ if barstate.islastconfirmedhistory or (barstate.islast and barstate.isconfirmed)
         if staysNear(fresh, i, best, width)
             hits += 1
 
-    array<float> lower = array.new<float>()
-    array<float> upper = array.new<float>()
-    array<chart.point> zone = array.new<chart.point>()
-    for d = 0 to days
-        array<float> column = fresh.col(d)
-        lower.push(column.percentile_linear_interpolation(5))
-        upper.push(column.percentile_linear_interpolation(95))
-        zone.push(chart.point.from_index(bar_index - ago + d, startPrice * math.exp(best.get(d) + width)))
-    for d = days to 0
-        zone.push(chart.point.from_index(bar_index - ago + d, startPrice * math.exp(best.get(d) - width)))
-
     // Only 100 polylines are allowed, so each one goes out and back along 4 paths.
     for i = 0 to DRAWN - 1 by 4
         array<chart.point> points = array.new<chart.point>()
@@ -108,10 +93,21 @@ if barstate.islastconfirmedhistory or (barstate.islast and barstate.isconfirmed)
                 int day = d <= days ? d : 2 * days - d
                 points.push(chart.point.from_index(bar_index - ago + day, startPrice * math.exp(sims.get(j, day))))
         polyline.new(points, line_color = color.new(color.gray, 75))
-    polyline.new(zone, closed = true, line_color = color(na), fill_color = color.new(color.blue, 80))
-    drawPath(lower, color.gray, 1, line.style_dashed)
-    drawPath(upper, color.gray, 1, line.style_dashed)
-    drawPath(best, color.blue, 3, line.style_solid)
 
-    summary.cell(0, 0, "Forecast for the " + str.tostring(days) + " bars after " + str.format_time(startTime, "d MMM yyyy") + "\nMost probable path ends at: " + price(best.last()) + "\nChance of staying in the blue zone: " + str.tostring(100.0 * hits / FRESH, "#") + "%\n90% range: " + price(lower.last()) + " to " + price(upper.last()),
+    float lower = 0.0
+    float upper = 0.0
+    for d = 1 to days
+        array<float> column = fresh.col(d)
+        float nextLower = column.percentile_linear_interpolation(5)
+        float nextUpper = column.percentile_linear_interpolation(95)
+        segment(d, lower, nextLower, color.gray, 1, line.style_dashed)
+        segment(d, upper, nextUpper, color.gray, 1, line.style_dashed)
+        lower := nextLower
+        upper := nextUpper
+        line top = segment(d, best.get(d - 1) + width, best.get(d) + width, color.new(color.blue, 60), 1, line.style_solid)
+        line bottom = segment(d, best.get(d - 1) - width, best.get(d) - width, color.new(color.blue, 60), 1, line.style_solid)
+        linefill.new(top, bottom, color.new(color.blue, 80))
+        segment(d, best.get(d - 1), best.get(d), color.blue, 3, line.style_solid)
+
+    summary.cell(0, 0, "Forecast for the " + str.tostring(days) + " bars after " + str.format_time(startTime, "d MMM yyyy, HH:mm") + "\nMost probable path ends at: " + price(best.last()) + "\nChance of staying in the blue zone: " + str.tostring(100.0 * hits / FRESH, "#") + "%\n90% range: " + price(lower) + " to " + price(upper),
          bgcolor = color.blue, text_color = color.white, text_halign = text.align_left)
