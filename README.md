@@ -4,7 +4,7 @@ Simulates hundreds of possible future price paths for any stock, index, currency
 
 ![500 simulated NIFTY 50 paths with the most probable one in blue](example.png)
 
-## Use it
+## Use it with Python
 
 Needs Python 3.10 or newer.
 
@@ -23,6 +23,18 @@ The symbol is any Yahoo Finance symbol: `RELIANCE.NS`, `AAPL`, `BTC-USD`, `USDIN
 | `--days 20` | trading days ahead, 1 to 90 |
 | `--paths 500` | number of paths simulated and drawn |
 | `--backtest` | also replays past forecasts for this symbol and shows how they did |
+
+## Use it on TradingView
+
+[`tradingview.pine`](tradingview.pine) is the same idea as a TradingView indicator, no install needed.
+
+1. Open a chart on the daily timeframe, then open the Pine Editor.
+2. Replace everything in the editor with the contents of `tradingview.pine` and click **Add to chart**.
+3. Drag the chart to the left to see the forecast, which is drawn past the last bar.
+
+To test it, open the indicator's settings and set **Start this many bars ago** to 20 or more. The forecast then starts in the past, using only what was known then, and the real candles show what happened.
+
+It draws 200 paths, not 500, and uses fixed volatility settings because Pine cannot fit them per symbol. In a Python copy of the same steps, over 3,621 past 20-day forecasts on the 12 markets listed below, the price stayed in the blue zone 53% of the time (forecast said 53%), and 89% of final prices were inside the 90% range. The path itself missed by 6.5% on average, slightly worse than 6.2% for guessing "no change". Only daily bars were checked.
 
 ## What it can and cannot tell you
 
