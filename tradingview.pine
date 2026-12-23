@@ -1,0 +1,113 @@
+//@version=6
+// TradingView version of predictor.py. Theory and limits: README.md
+indicator("Most probable path (Monte Carlo)", overlay = true, max_lines_count = 500, max_polylines_count = 100)
+
+int days = input.int(20, "Bars ahead", minval = 1, maxval = 50)
+int ago = input.int(20, "Start this many bars ago", minval = 0, maxval = 4000, tooltip = "20 or more compares a past forecast with what really happened. 0 forecasts the future: drag the chart left to see it.")
+
+int DRAWN = 200 // paths drawn; the most probable one is picked from these
+int FRESH = 1000 // extra paths used only to measure probabilities
+int TRAIN = 1000 // past bars the shocks are resampled from
+// shortcut: fixed GARCH settings because Pine has no optimiser, use predictor.py to fit them per symbol
+float ALPHA = 0.05
+float GAMMA = 0.06
+float BETA = 0.90
+
+nextVariance(float r, float variance, float longRun) =>
+    (ALPHA + (r < 0 ? GAMMA : 0)) * r * r + BETA * variance + (1 - ALPHA - GAMMA / 2 - BETA) * longRun
+
+// Rows are paths, columns are bars, values are cumulative log returns.
+simulate(array<float> shocks, float startVariance, float longRun) =>
+    matrix<float> paths = matrix.new<float>(DRAWN + FRESH, days + 1, 0.0)
+    float mean = shocks.avg() // removed so the paths have no built-in trend
+    int count = shocks.size()
+    for i = 0 to DRAWN + FRESH - 1
+        float variance = startVariance
+        float total = 0.0
+        for d = 1 to days
+            float r = (shocks.get(int(math.random(0, count, 1))) - mean) * math.sqrt(variance)
+            total += r
+            paths.set(i, d, total)
+            variance := nextVariance(r, variance, longRun)
+    paths
+
+// Checks the last bar first: paths that drift apart are usually furthest apart there, so the loop ends sooner.
+staysNear(matrix<float> paths, int row, array<float> path, float width) =>
+    bool near = true
+    for d = days to 1
+        if math.abs(paths.get(row, d) - path.get(d)) >= width
+            near := false
+            break
+    near
+
+float ret = math.log(close / close[1])
+var float longRun = na
+var float variance = na
+var array<float> shocks = array.new<float>()
+if not na(ret)
+    if bar_index > 50 and variance > 0
+        shocks.push(ret / math.sqrt(variance))
+    longRun := na(longRun) ? ret * ret : longRun + (ret * ret - longRun) / math.min(bar_index, TRAIN)
+    variance := na(variance) ? longRun : nextVariance(ret, variance, longRun)
+
+float startPrice = close[ago]
+float startVariance = variance[ago]
+float startLongRun = longRun[ago]
+int startTime = time[ago]
+var table summary = table.new(position.top_right, 1, 1)
+
+price(float x) => str.tostring(startPrice * math.exp(x), format.mintick)
+
+// One bar of a path, from the value at the previous bar to the value at bar d.
+segment(int d, float x1, float x2, color c, int lineWidth, string style) =>
+    line.new(bar_index - ago + d - 1, startPrice * math.exp(x1), bar_index - ago + d, startPrice * math.exp(x2), color = c, width = lineWidth, style = style)
+
+// Runs once, on the bar before the last one: live ticks erase anything drawn on the last bar.
+if bar_index == last_bar_index - 1
+    int known = shocks.size() - ago // leaves out everything after the start bar
+    if known < 500
+        runtime.error("Needs at least 550 bars of history before the start bar. Use a longer history or a smaller 'Start this many bars ago'.")
+    matrix<float> sims = simulate(shocks.slice(math.max(0, known - TRAIN), known), startVariance, startLongRun)
+    matrix<float> fresh = sims.submatrix(DRAWN, DRAWN + FRESH, 0, days + 1)
+    float width = fresh.col(days).stdev()
+
+    array<int> scores = array.new<int>(DRAWN, 0)
+    for i = 0 to DRAWN - 2
+        array<float> path = sims.row(i)
+        for j = i + 1 to DRAWN - 1
+            if staysNear(sims, j, path, width)
+                scores.set(i, scores.get(i) + 1)
+                scores.set(j, scores.get(j) + 1)
+    array<float> best = sims.row(scores.indexof(scores.max()))
+
+    int hits = 0
+    for i = 0 to FRESH - 1
+        if staysNear(fresh, i, best, width)
+            hits += 1
+
+    // Only 100 polylines are allowed, so each one goes out and back along 4 paths.
+    for i = 0 to DRAWN - 1 by 4
+        array<chart.point> points = array.new<chart.point>()
+        for j = i to i + 3
+            for d = 0 to 2 * days
+                int day = d <= days ? d : 2 * days - d
+                points.push(chart.point.from_index(bar_index - ago + day, startPrice * math.exp(sims.get(j, day))))
+        polyline.new(points, line_color = color.new(color.gray, 75))
+
+    float lower = 0.0
+    float upper = 0.0
+    for d = 1 to days
+        array<float> column = fresh.col(d)
+        float nextLower = column.percentile_linear_interpolation(5)
+        float nextUpper = column.percentile_linear_interpolation(95)
+        segment(d, lower, nextLower, color.gray, 1, line.style_dashed)
+        segment(d, upper, nextUpper, color.gray, 1, line.style_dashed)
+        lower := nextLower
+        upper := nextUpper
+        line top = segment(d, best.get(d - 1) + width, best.get(d) + width, color.new(color.blue, 60), 1, line.style_solid)
+        line bottom = segment(d, best.get(d - 1) - width, best.get(d) - width, color.new(color.blue, 60), 1, line.style_solid)
+        linefill.new(top, bottom, color.new(color.blue, 80))
+        segment(d, best.get(d - 1), best.get(d), color.blue, 3, line.style_solid)
+
+    summary.cell(0, 0, "Forecast for the " + str.tostring(days) + " bars after " + str.format_time(startTime, "d MMM yyyy, HH:mm") + "\nMost probable path ends at: " + price(best.last()) + "\nChance of staying in the blue zone: " + str.tostring(100.0 * hits / FRESH, "#") + "%\n90% range: " + price(lower) + " to " + price(upper),
+         bgcolor = color.blue, text_color = color.white, text_halign = text.align_left)

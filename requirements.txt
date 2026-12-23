@@ -1,0 +1,2 @@
+arch>=9
+matplotlib>=3.8
